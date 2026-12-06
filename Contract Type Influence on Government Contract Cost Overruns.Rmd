@@ -1,0 +1,449 @@
+---
+title: "Contract Type Influence on Government Contract Cost Overruns"
+author: "Terri Johnson"
+date: "2026-12-06"
+output: word_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(
+  echo = TRUE,
+  warning = FALSE,
+  message = FALSE,
+  fig.width = 8,
+  fig.height = 5,
+  dpi = 300
+)
+```
+
+## Abstract
+
+United States Department of Defense (DoD) procurement accounts for hundreds of billions of dollars annually, yet contract cost overruns remain a persistent challenge across federal acquisition. To allocate financial risk, contracting officials primarily rely on fixed-price or cost-reimbursement pricing structures. This quantitative, comparative study investigated whether contract type influences cost overrun percentages in global DoD contracts exceeding $350,000 completed between fiscal years (FY) 2022 and 2026. Cost overrun percentage is measured as the percentage difference between the initial base award ceiling amount at Modification 0 and the final cumulative contract ceiling amount at completion. Welch’s two-sample t-test was used alongside the Mann-Whitney U test to test the hypothesis that cost-reimbursement contracts generate higher mean cost overrun percentages than fixed-price contracts. The Mann-Whitney U test was applied because of normality assumptions being violated. The findings provide empirical evidence to help federal contracting offices optimize pricing structures and potentially mitigate budget variances.
+
+## Introduction
+
+According to the U.S. Government Accountability Office (GAO, 2026), federal contract spending totaled $793 billion for FY 2025, with the DoD accounting for 62% of that amount. The Federal Acquisition Regulation (FAR) establishes specific contract pricing structures that dictate how financial risk is shared between the government and private contractors. Across federal procurement, fixed-price contracts account for approximately 58% of awards (Voogt, 2026), while cost-reimbursement contracts represent roughly 26% (GAO, 2026). Fixed-price vehicles place maximum financial risk on the contractor whereas cost-reimbursement vehicles shift financial risk toward the government, which potentially creates disparate incentives for cost control.
+
+## Literature Review
+
+Ganuza (2007) argued that “cost overruns are seen to arise as a consequence of lack of competition in the procurement market” (p. 633). He further demonstrated that when project complexity makes upfront design specification costly, procuring agencies tend to underinvest in defining initial requirements which inadvertently compels bilateral renegotiations allowing incumbent contractors to extract higher final contract prices. Extending this renegotiation framework, Herweg and Schwarz (2018) showed that when bidders anticipate contract modifications, they engage in opportunistic bidding by submitting artificially low initial prices with the expectation of recovering profits through post-award price adjustments or modifications. Similarly, Giat and Mitelman (2023) empirically documented a “pendulum effect” in public tenders, wherein competitive low-bid awards initially trigger a “winner’s curse” of underpricing. This appears to prompt contractors to pursue post-award monetary claims that swing final payments well above initial award values.
+
+One way to encourage competition and allocate financial risk is through contract pricing structures. Although fixed-price contracts are not immune to overruns (Herweg & Schwarz, 2018), policy guidance consistently advises federal agencies to favor fixed-price structures over cost-reimbursement models whenever requirements can be clearly defined (CASRAI, 2026). Examining U.S. federal procurement contracts predominantly within the DoD, Nathan (2024) empirically demonstrated that regulatory mechanisms that enhance competition and price verification equally reduce reliance on cost-reimbursement contracts which are generally more difficult to monitor. The effect is that the incidence of post-award contract modifications and budget overruns is significantly lowered. Berrios (2006) similarly argues that awarding too many government cost-reimbursement contracts unintentionally rewards inefficiencies that may not arise under a fixed-price model. He further notes that cost-reimbursement structures can incentivize cost inflation when combined with non-competitive awards and an understaffed federal oversight workforce.
+
+## Research Question
+
+Do cost-reimbursement contracts generate higher cost overruns than fixed-price contracts?
+
+## Theory
+
+Drawing on principal-agent theory and economic risk-allocation principles, the process of federal procurement positions the government as the principal seeking goods or services and positions the private contractor as the agent delivering the goods or services. As Thomas (2019) demonstrates in procurement modeling under both pre-award adverse selection and post-award moral hazard he found that fixed-price structures are favorable over cost-reimbursement arrangements when contractor management effort cannot be directly observed. The fixed-price contract design generates an incentive for contractors to control expenses and operate efficiently except where incomplete specifications enable the vendor to recover initial investments through latter renegotiation (Herweg & Schwarz, 2018). As Berrios (2006) highlights, when contractor compensation is tied to reimbursed expenses especially under weakened oversight, agents face diminished pressure to contain costs and may even benefit from higher expenditure levels.
+
+•	Null Hypothesis (H0): The mean percentage of contract cost overruns for cost-reimbursement contracts is equal to or less than the mean percentage of contract cost overruns for fixed-price contracts.
+•	Alternative Hypothesis (H1): The mean percentage of contract cost overruns for cost-reimbursement contracts is greater than the mean percentage of contract cost overruns for fixed-price contracts.
+
+## Data
+
+Raw USAspending.gov bulk CSV files were pre-filtered to DoD awards upon download.
+
+```{r load-packages}
+# 1. Load packages
+library(arrow)
+library(car)
+library(data.table)
+library(dplyr)
+library(ggplot2)
+
+# 2. Define helper function for Rank-Biserial Correlation (r)
+calc_rank_biserial <- function(x_cr, x_fp) {
+  w_stat <- wilcox.test(x_cr, x_fp, alternative = "greater")$statistic
+  n1 <- length(x_cr)
+  n2 <- length(x_fp)
+  as.numeric((2 * w_stat) / (n1 * n2) - 1)
+}
+```
+
+Records were then filtered to definitive contract awards (award_or_idv_flag == "AWARD") governed by FAR Subpart 16.2 Fixed-Price codes (A, J, K, L, M) and FAR Subpart 16.3 Cost-Reimbursement codes (R, S, T, U, V). This study excludes code “B” purchase orders which are categorized as fixed-price and excludes Time-and-Materials and Labor-Hour vehicles.
+
+```{r ingest-raw-data, eval=FALSE}
+# 3. Point to the folder containing 25 CSV files of contracting data
+ds <- open_dataset("C:/Users/terri/Desktop/CIS663 Research Project/data", format = "csv")
+
+# 4. Select columns, filter, and summarize at the contract level
+raw_transactions <- ds %>%
+  select(
+    contract_award_unique_key,
+    modification_number,
+    action_date,
+    period_of_performance_current_end_date,
+    award_or_idv_flag,
+    type_of_contract_pricing_code,
+    product_or_service_code,
+    federal_action_obligation,
+    current_total_value_of_award
+  ) %>%
+  filter(
+    award_or_idv_flag == "AWARD",
+    type_of_contract_pricing_code %in% c("A", "J", "K", "L", "M", "R", "S", "T", "U", "V")
+  ) %>%
+  collect()
+
+# 5. Save a checkpoint
+saveRDS(raw_transactions, "raw_transactions.rds")
+```
+```{r inspect-raw-data, eval=FALSE}
+raw_preview <- readRDS("raw_transactions.rds")
+head(raw_preview)
+rm(raw_preview)
+gc()
+```
+
+Pricing codes were grouped into fixed-price or cost-reimbursement categories. Additionally, a test flag was created for sensitivity analysis to verify that cost-reimbursement pricing structure effect is not merely an object of Research & Development (R&D) project complexity. Federal agencies utilize cost-reimbursement contracts more often for risky, unpredictable R&D projects where costs are difficult to estimate upfront. Thus, product_or_service_code values starting with "A" were flagged as R&D and non-“A” codes classified as Non-R&D. Mixed date formats were standardized into R Date objects, while modification strings were stripped of non-numeric characters so actions could be sequenced chronologically by action date and modification number. Transactions were sorted chronologically and collapsed to one summary row per contract_award_unique_key because USAspending.gov records each modification as a separate contract action line item.
+
+```{r clean-and-collapse, eval=FALSE}
+
+# 6. Convert data frame into data table object without using RAM
+setDT(raw_transactions)
+
+# 7. Parse dates, extract numeric mod order, & classify FAR contract types in-place
+raw_transactions[, `:=`(
+  action_date_parsed = fifelse(
+    grepl("/", action_date),
+    as.Date(action_date, format = "%m/%d/%Y", optional = TRUE),
+    as.Date(action_date, optional = TRUE)
+  ),
+  end_date_parsed = fifelse(
+    grepl("/", period_of_performance_current_end_date),
+    as.Date(period_of_performance_current_end_date, format = "%m/%d/%Y", optional = TRUE),
+    as.Date(period_of_performance_current_end_date, optional = TRUE)
+  ),
+  mod_num_clean = fifelse(
+    modification_number == "0",
+    0L,
+    suppressWarnings(as.integer(gsub("[^0-9]", "", modification_number)))
+  ),
+  contract_category = fifelse(
+    type_of_contract_pricing_code %in% c("A", "J", "K", "L", "M"),
+    "Fixed-Price",
+    "Cost-Reimbursement"
+  ),
+  program_type = fifelse(
+    grepl("^A", trimws(product_or_service_code)),
+    "R&D",
+    "Non-R&D"
+  )
+)]
+
+# 8. Calculate Federal Fiscal Year (Oct 1 - Sep 30) in-place
+raw_transactions[, completion_fy := fifelse(
+  month(end_date_parsed) >= 10,
+  year(end_date_parsed) + 1L,
+  year(end_date_parsed)
+)]
+
+# 9. Sort chronologically by action date, numeric mod order, then raw mod string
+setorder(raw_transactions, contract_award_unique_key, action_date_parsed, mod_num_clean, modification_number, na.last = TRUE)
+
+# 10. Collapse transactions into 1 row per unique contract
+contracts_clean <- raw_transactions[, .(
+  contract_category = first(contract_category),
+  program_type = first(na.omit(program_type)),
+  has_base_award = any(modification_number == "0"),
+  
+  # Ceiling-adjusted values (eliminates incremental funding distortion)
+  initial_award_ceiling = first(na.omit(current_total_value_of_award[modification_number == "0"])),
+  final_award_ceiling = last(na.omit(current_total_value_of_award)),
+  
+  # Obligation values (retained for comparison)
+  initial_obligation = sum(federal_action_obligation[modification_number == "0"], na.rm = TRUE),
+  final_obligation = sum(federal_action_obligation, na.rm = TRUE),
+  
+  completion_fy = last(na.omit(completion_fy))
+), by = contract_award_unique_key]
+
+# 11. Delete the table to reclaim all RAM
+rm(raw_transactions)
+gc()
+
+# 12. Apply study inclusion criteria & calculate Ceiling-Adjusted Cost Overrun %
+contracts_clean <- contracts_clean %>%
+  as_tibble() %>%
+  filter(
+    has_base_award == TRUE,
+    completion_fy >= 2022 & completion_fy <= 2026,
+    !is.na(initial_award_ceiling),
+    !is.na(final_award_ceiling),
+    initial_award_ceiling > 350000
+  ) %>%
+  mutate(
+    program_type = ifelse(is.na(program_type), "Non-R&D", program_type),
+    cost_overrun_pct = ((final_award_ceiling - initial_award_ceiling) / initial_award_ceiling) * 100,
+    obligation_growth_pct = ifelse(
+      initial_obligation > 0,
+      ((final_obligation - initial_obligation) / initial_obligation) * 100,
+      NA_real_
+    )
+  )
+
+# 13. Set factor level order globally
+contracts_clean$contract_category <- factor(
+  contracts_clean$contract_category,
+  levels = c("Cost-Reimbursement", "Fixed-Price")
+)
+
+# 14. Save cleaned dataset
+saveRDS(contracts_clean, "contracts_clean.rds")
+cat("Clean unique contracts ready:", nrow(contracts_clean), "\n")
+```
+
+
+Loading the final cleaned contract-level dataset (contracts_clean.rds) and running head() confirms the organized structure of the 93,443 unique completed DoD contracts ready for analysis:
+
+```{r inspect-clean-data}
+contracts_clean <- readRDS("contracts_clean.rds")
+cat("Clean unique contracts ready:", nrow(contracts_clean), "\n")
+head(contracts_clean)
+```
+
+## Methodology
+
+The dependent variable is cost overrun percentage, which measures the relative change in a contract's total ceiling from the initial base award at Modification 0 to final completion. The author calculated this variable as: Contract Cost Overrun % = ((Final Cumulative Contract Ceiling – Initial Base Award Ceiling) / Initial Base Award Ceiling) x 100. Measuring cumulative contract ceilings instead of raw federal_action_obligation totals prevents planned incremental funding on multi-year contracts from being miscounted as cost overruns. Contracts were categorized using FAR pricing codes:
+
+•	Fixed-Price Contracts: Codes A (Fixed Price Redetermination), J (Firm Fixed Price), K (Fixed Price with Economic Price Adjustment), L (Fixed Price Incentive), and M (Fixed Price Award Fee).
+•	Cost-Reimbursement Contracts: Codes R (Cost Plus Award Fee), S (Cost No Fee), T (Cost Sharing), U (Cost Plus Fixed Fee), and V (Cost Plus Incentive Fee).
+
+Analytic inclusion criteria required contracts to have a documented base award, a completion date between FY 2022 and FY 2026, non-missing initial and final ceiling values, and an initial base award ceiling exceeding $350,000. All data processing and analyses were conducted in RStudio using a one-tailed significance level of alpha = 0.05. Descriptive statistics (mean, standard deviation, median, and interquartile range) were calculated for cost overrun percentage. Normality was evaluated using Shapiro-Wilk tests on a reproducible random subsample (n = 5,000, seed = 123) per group, and variance homogeneity was assessed with Levene’s test. Group differences were evaluated using Welch’s two-sample t-test and the Mann-Whitney U test paired with rank-biserial correlation (r). Finally, sensitivity testing examined modified contracts with an absolute ceiling change greater than 0.01% (|Cost Overrun %| > 0.01%), and Mann-Whitney U subgroup analyses stratified acquisitions into R&D and Non-R&D portfolios.
+
+## Results
+
+Filtering 18,473,515 raw USAspending.gov award keys yielded N = 93,443 completed global DoD contracts exceeding $350,000 from FY 2022 through FY 2026, comprising n = 83,170 (89.01%) fixed-price and n = 10,273 (10.99%) cost-reimbursement awards. Cost-reimbursement contracts exhibited higher mean cost growth and upper-tail dispersion (M = 54.77%, SD = 446.00%; Mdn = 0.00%, IQR = 26.70%) than fixed-price contracts (M = 16.59%, SD = 218.00%; Mdn = 0.00%, IQR = 0.00%).
+
+```{r phase1-descriptives}
+
+# =================================================================
+# PHASE 1: Descriptive Statistics (Ceiling-Adjusted Primary Metric)
+# =================================================================
+desc_stats <- contracts_clean %>%
+  group_by(contract_category) %>%
+  summarize(
+    n = n(),
+    mean_overrun = mean(cost_overrun_pct),
+    sd_overrun = sd(cost_overrun_pct),
+    median_overrun = median(cost_overrun_pct),
+    iqr_overrun = IQR(cost_overrun_pct),
+    .groups = "drop"
+  )
+print(desc_stats)
+```
+
+To visualize the median, interquartile range, and mean dispersion across pricing structures, a boxplot with mean diamonds was plotted:
+
+```{r chart1-boxplot}
+
+# CHART 1: Boxplot + Mean Diamond
+p1 <- ggplot(contracts_clean, aes(x = contract_category, y = cost_overrun_pct, fill = contract_category)) +
+  geom_boxplot(outlier.alpha = 0.15, width = 0.5, show.legend = FALSE) +
+  stat_summary(fun = mean, geom = "point", shape = 23, size = 3, fill = "white", color = "black") +
+  coord_cartesian(ylim = c(-25, 65)) +
+  scale_fill_manual(values = c("Cost-Reimbursement" = "#2b5c8f", "Fixed-Price" = "#d95f02")) +
+  labs(
+    title = "DoD Contract Cost Overrun (%) by Pricing Structure",
+    subtitle = "Both groups have a 0% median; boxes show IQR (26.7% CR vs. 0% FP)\nand white diamonds show means",
+    x = "Contract Category",
+    y = "Ceiling-Adjusted Cost Overrun (%)"
+  ) +
+  theme_minimal(base_size = 12)
+print(p1)
+ggsave("chart1_boxplot_overruns.png", plot = p1, width = 8, height = 5, dpi = 300)
+```
+
+Assumption tests confirmed severe violations of normality via Shapiro-Wilk subsamples (n = 5,000 per group) for cost-reimbursement (W = 0.0747, p = 5.06 × 10⁻⁹⁴) and fixed-price awards (W = 0.1440, p = 3.39 × 10⁻⁹²), as well as unequal variances via Levene’s test (F = 225.67, p < 2.2 × 10⁻¹⁶).
+
+```{r phase2-assumptions}
+
+# =================================================================
+# PHASE 2: Assumption Testing
+# =================================================================
+print(leveneTest(cost_overrun_pct ~ contract_category, data = contracts_clean))
+
+set.seed(123)
+normality_results <- contracts_clean %>%
+  group_by(contract_category) %>%
+  summarize(
+    sample_n = min(5000, n()),
+    test = list({
+      x <- cost_overrun_pct
+      if (length(x) > 5000) x <- sample(x, 5000)
+      shapiro.test(x)
+    }),
+    shapiro_W = sapply(test, `[[`, "statistic"),
+    shapiro_p = sapply(test, `[[`, "p.value"),
+    .groups = "drop"
+  ) %>%
+  select(-test)
+print(normality_results)
+```
+
+One-tailed Welch’s t-test showed a 38.18 percentage-point higher mean overrun for cost-reimbursement awards (t = 8.55, df = 10,887, p < 2.2 × 10⁻¹⁶), corroborated by the Mann-Whitney U test (W = 504,270,787, p < 2.2 × 10⁻¹⁶) with a small rank-biserial effect size (r = 0.1804).
+
+```{r phase3-hypothesis-tests}
+
+# =================================================================
+# PHASE 3: Directional Hypothesis Testing + Effect Size
+# =================================================================
+print(t.test(cost_overrun_pct ~ contract_category, data = contracts_clean, alternative = "greater"))
+print(wilcox.test(cost_overrun_pct ~ contract_category, data = contracts_clean, alternative = "greater"))
+
+r_full <- calc_rank_biserial(
+  contracts_clean$cost_overrun_pct[contracts_clean$contract_category == "Cost-Reimbursement"],
+  contracts_clean$cost_overrun_pct[contracts_clean$contract_category == "Fixed-Price"]
+)
+cat("Full Sample Rank-Biserial Correlation (r):", round(r_full, 4), "\n")
+```
+
+Sensitivity analysis of the n = 17,313 modified contracts (18.53%) with an absolute ceiling change greater than 0.01% showed that cost-reimbursement awards experienced material modifications nearly three times as often as fixed-price awards (43.04% vs. 15.50%; n = 4,422 vs. 12,891). Among modified contracts, cost-reimbursement awards (M = 127.24%, SD = 673.00%; Mdn = 37.40%, IQR = 115.00%) exceeded fixed-price awards (M = 107.01%, SD = 546.00%; Mdn = 17.60%, IQR = 123.00%).
+
+```{r phase4-sensitivity-modified}
+
+# =================================================================
+# PHASE 4: SENSITIVITY ANALYSIS 1 - Modified Contracts Only
+# =================================================================
+modified_contracts <- contracts_clean %>%
+  filter(abs(cost_overrun_pct) > 0.01)
+
+mod_desc_stats <- modified_contracts %>%
+  group_by(contract_category) %>%
+  summarize(
+    n = n(),
+    mean_overrun = mean(cost_overrun_pct),
+    sd_overrun = sd(cost_overrun_pct),
+    median_overrun = median(cost_overrun_pct),
+    iqr_overrun = IQR(cost_overrun_pct),
+    .groups = "drop"
+  )
+print(mod_desc_stats)
+
+print(leveneTest(cost_overrun_pct ~ contract_category, data = modified_contracts))
+print(t.test(cost_overrun_pct ~ contract_category, data = modified_contracts, alternative = "greater"))
+print(wilcox.test(cost_overrun_pct ~ contract_category, data = modified_contracts, alternative = "greater"))
+
+r_mod <- calc_rank_biserial(
+  modified_contracts$cost_overrun_pct[modified_contracts$contract_category == "Cost-Reimbursement"],
+  modified_contracts$cost_overrun_pct[modified_contracts$contract_category == "Fixed-Price"]
+)
+cat("Modified Subset Rank-Biserial Correlation (r):", round(r_mod, 4), "\n")
+```
+
+The distribution of ceiling adjustments among materially modified contracts and the overall share of contract outcomes were plotted below:
+
+```{r chart2-histogram}
+
+# CHART 2: Distribution of Contracts with Non-Zero Cost Changes (FIXED variable name)
+p2 <- ggplot(modified_contracts, aes(x = cost_overrun_pct, fill = contract_category)) +
+  geom_histogram(binwidth = 10, boundary = 0, alpha = 0.8, show.legend = FALSE) +
+  facet_wrap(~ contract_category, scales = "free_y") +
+  coord_cartesian(xlim = c(-100, 200)) +
+  scale_fill_manual(values = c("Cost-Reimbursement" = "#2b5c8f", "Fixed-Price" = "#d95f02")) +
+  labs(
+    title = "Distribution of Ceiling Changes Among Modified DoD Contracts",
+    subtitle = "Includes all contracts with > ±0.01% ceiling change (zoomed to -100% to +200% range)",
+    x = "Ceiling-Adjusted Cost Change (%)",
+    y = "Number of Contracts"
+  ) +
+  theme_minimal(base_size = 12)
+  print(p2)
+  ggsave("chart2_histogram_overruns.png", plot = p2, width = 8, height = 5, dpi = 300)
+```
+```{r chart3-outcomes}
+ 
+# CHART 3: Breakdown of Contract Outcomes
+outcome_summary <- contracts_clean %>%
+  mutate(
+    outcome = case_when(
+      cost_overrun_pct > 0.01  ~ "Cost Overrun (> 0.01%)",
+      cost_overrun_pct < -0.01 ~ "Under Initial Ceiling (< -0.01%)",
+      TRUE                     ~ "No Material Change (±0.01%)"
+    )
+  ) %>%
+  count(contract_category, outcome) %>%
+  group_by(contract_category) %>%
+  mutate(pct = (n / sum(n)) * 100)
+p3 <- ggplot(outcome_summary, aes(x = contract_category, y = pct, fill = outcome)) +
+  geom_col(position = "stack", width = 0.55) +
+  geom_text(aes(label = sprintf("%.1f%%", pct)), position = position_stack(vjust = 0.5), color = "white", fontface = "bold") +
+  scale_fill_manual(values = c(
+    "Cost Overrun (> 0.01%)" = "#c0392b",
+    "No Material Change (±0.01%)" = "#7f8c8d",
+    "Under Initial Ceiling (< -0.01%)" = "#27ae60"
+  )) +
+  labs(
+    title = "Share of DoD Contracts Experiencing Overruns vs. No Change",
+    x = "Contract Category",
+    y = "Percentage of Contracts (%)",
+    fill = "Contract Outcome"
+  ) +
+  theme_minimal(base_size = 12)
+print(p3)
+ggsave("chart3_outcome_breakdown.png", plot = p3, width = 8, height = 5, dpi = 300)
+```
+
+In Non-R&D acquisitions (n = 86,702), cost-reimbursement awards (n = 6,451; M = 57.50%, SD = 514.00%, Mdn = 0.00%, IQR = 23.10%) exceeded fixed-price awards (n = 80,251; M = 16.40%, SD = 219.00%, Mdn = 0.00%, IQR = 0.00%; W = 305,287,549, p = 5.01 × 10⁻²⁸¹, r = 0.1794). In R&D acquisitions (n = 6,741), cost-reimbursement awards (n = 3,822; M = 50.10%, SD = 298.00%, Mdn = 0.00%, IQR = 34.00%) likewise exceeded fixed-price awards (n = 2,919; M = 22.60%, SD = 189.00%, Mdn = 0.00%, IQR = 0.00%; W = 6,561,018, p = 4.62 × 10⁻⁵⁶, r = 0.1762).
+
+```{r phase5-sensitivity-stratified}
+
+# =================================================================
+# PHASE 5: SENSITIVITY ANALYSIS 2 - Stratified by R&D vs. Non-R&D
+# =================================================================
+stratified_summary <- contracts_clean %>%
+  group_by(program_type, contract_category) %>%
+  summarize(
+    n = n(),
+    mean_overrun = mean(cost_overrun_pct),
+    sd_overrun = sd(cost_overrun_pct),
+    median_overrun = median(cost_overrun_pct),
+    iqr_overrun = IQR(cost_overrun_pct),
+    .groups = "drop"
+  )
+print(stratified_summary)
+
+# Run Mann-Whitney U and Effect Size separately within R&D and Non-R&D
+for (ptype in c("Non-R&D", "R&D")) {
+  sub_df <- contracts_clean %>% filter(program_type == ptype)
+  w_res <- wilcox.test(cost_overrun_pct ~ contract_category, data = sub_df, alternative = "greater")
+  r_val <- calc_rank_biserial(
+    sub_df$cost_overrun_pct[sub_df$contract_category == "Cost-Reimbursement"],
+    sub_df$cost_overrun_pct[sub_df$contract_category == "Fixed-Price"]
+  )
+  cat(sprintf("\n--- %s Subgroup ---\n", ptype))
+  cat(sprintf("W = %.0f, p-value = %.4e, Rank-Biserial r = %.4f\n", w_res$statistic, w_res$p.value, r_val))
+}
+```
+
+## Implications
+
+Consistent with principal-agent theory and moral-hazard models (Thomas, 2019), shifting financial risk onto the government weakens contractor cost-containment incentives across both R&D and Non-R&D portfolios. DoD contracting officers should thoroughly define scope of work, promote pre-award competition (Nathan, 2024), and prioritize fixed-price structures whenever specifications are clear to prevent renegotiations and later claims (Ganuza, 2007; Herweg & Schwarz, 2018). Cost-reimbursement vehicles should be reserved for developmental efforts and complexity where reliable upfront estimation is impractical and to be paired with heightened post-award cost oversight (Berrios, 2006; Giat & Mitelman, 2023). Finally, substantial upper-tail dispersion warrants larger contingency reserves for cost-type portfolios, while future researchers should evaluate cumulative contract ceilings rather than raw obligation totals when analyzing multi-year USAspending.gov records.
+
+## Conclusion
+
+This study provides empirical evidence that contract pricing structure significantly influences post-award cost growth in DoD procurement. Analyzing 93,443 completed contracts from FY 2022 through FY 2026 revealed that cost-reimbursement awards incur substantially higher mean cost overruns and wider upper-quartile dispersion as compared to fixed-price awards across the full population, among modified contracts, and across both R&D and Non-R&D acquisitions. Ultimately, these findings reinforce the importance of disciplined contract-type selection, clearly defining requirements, and risk-adjusted federal budget reserve planning to safeguard taxpayer resources.
+
+## References
+
+Berrios, R. (2006). Government contracts and contractor behavior. Journal of Business Ethics, 63(2), 119–130. https://link-springer-com.ezproxy.waterfield.murraystate.edu/content/pdf/10.1007/s10551-005-3969-8.pdf
+
+CASRAI. (2026, August 25). Cost-reimbursement vs. fixed-price contracts. https://casrai.org/dictionary/term/cost-reimbursement-contract
+
+Federal Acquisition Regulation, 48 C.F.R. §§ 16.2–16.3 (2026). https://www.acquisition.gov/far/part-16
+
+Ganuza, J. J. (2007). Competition and cost overruns in procurement. The Journal of Industrial Economics, 55(4), 633–660. https://research-ebsco-com.ezproxy.waterfield.murraystate.edu/c/5yaue4/viewer/pdf/5tz7zkccrv?route=details&link_origin=libkey.io&sid=ebsco%3Aplink%3Aentitlement
+
+Giat, Y., & Mitelman, A. (2023). Cost overruns, winner’s curse, wisdom of the crowd, and a pendulum effect in public construction tenders. IEEE Engineering Management Review, 51(2), 141–151. https://ieeexplore-ieee-org.ezproxy.waterfield.murraystate.edu/stamp/stamp.jsp?tp=&arnumber=10102513&tag=1
+
+Herweg, F., & Schwarz, M. A. (2018). Optimal cost overruns: Procurement auctions with renegotiation. International Economic Review, 59(4), 1995–2021. https://onlinelibrary-wiley-com.ezproxy.waterfield.murraystate.edu/doi/epdf/10.1111/iere.12327
+
+Nathan, B. (2024). Show your hand: The impacts of fair pricing requirements in procurement contracting. Journal of Accounting Research, 62(4), 1405–1448. https://onlinelibrary.wiley.com/doi/epdf/10.1111/1475-679X.12561
+
+Thomas, L. (2019). Optimal procurement contract with cost overruns. Annals of Economics and Statistics, (133), 109–126. https://www-jstor-org.ezproxy.waterfield.murraystate.edu/stable/pdf/10.15609/annaeconstat2009.133.0109.pdf
+
+U.S. Government Accountability Office. (2026). Federal contracting. https://www.gao.gov/federal-contracting
+
+Voogt, B. (2026, August 21). Types of government contracts: Fixed price, cost, and T&M. Contracko. https://contracko.com/blog/types-of-government-contracts
